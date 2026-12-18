@@ -37,7 +37,8 @@ func setupTestDB(t *testing.T) *sql.DB {
 		CREATE TABLE recipe (
 			u TEXT PRIMARY KEY,
 			d TEXT NOT NULL,
-			default_st INTEGER NOT NULL DEFAULT 1
+			default_st INTEGER NOT NULL DEFAULT 1,
+			type TEXT
 		);
 		CREATE TABLE record (
 			id BLOB PRIMARY KEY,
@@ -45,7 +46,8 @@ func setupTestDB(t *testing.T) *sql.DB {
 			dt TEXT,
 			st INTEGER NOT NULL DEFAULT 1,
 			ct TEXT NOT NULL DEFAULT (datetime('now')),
-			r TEXT REFERENCES recipe(u)
+			r TEXT REFERENCES recipe(u),
+			ext_id TEXT
 		);
 		CREATE TABLE record_tags (
 			record_id BLOB NOT NULL REFERENCES record(id) ON DELETE CASCADE,

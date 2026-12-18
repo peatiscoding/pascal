@@ -126,7 +126,8 @@ CREATE TABLE master_value (
 CREATE TABLE recipe (
     u TEXT PRIMARY KEY,             -- usecase key
     d TEXT NOT NULL,                 -- description
-    default_st INTEGER NOT NULL DEFAULT 1  -- default status for records (0=paused,1=todo,2=doing,3=done)
+    default_st INTEGER NOT NULL DEFAULT 1,  -- default status for records (0=paused,1=todo,2=doing,3=done)
+    type TEXT                       -- NULL=normal, 'cloud_build', 'github_action', etc.
 );
 
 -- Recipe ↔ MasterValue mapping (for MCP interpretation)
@@ -177,7 +178,8 @@ CREATE TABLE record (
     dt TEXT,                        -- detail
     st INTEGER NOT NULL DEFAULT 1,  -- 0=paused, 1=todo, 2=doing, 3=done
     ct TEXT NOT NULL DEFAULT (datetime('now')),  -- created at
-    r TEXT REFERENCES recipe(u)     -- recipe (nullable FK)
+    r TEXT REFERENCES recipe(u),    -- recipe (nullable FK)
+    ext_id TEXT                     -- external ID for upsert dedup (unique per recipe)
 );
 
 -- Record ↔ Tag junction (scope_path = materialized path from tag's scope ancestry)
@@ -212,6 +214,7 @@ CREATE INDEX idx_record_tags_tag ON record_tags(tag);
 CREATE INDEX idx_record_tags_scope_path ON record_tags(scope_path);
 CREATE INDEX idx_record_values_k ON record_values(id, k);
 CREATE INDEX idx_record_log_id_at ON record_log(id, at);
+CREATE UNIQUE INDEX idx_record_recipe_ext_id ON record(r, ext_id) WHERE ext_id IS NOT NULL;
 ```
 
 ### Queue Schema (runtime/queue.db)

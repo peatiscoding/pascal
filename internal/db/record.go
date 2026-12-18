@@ -13,6 +13,7 @@ type Record struct {
 	Status  int     `json:"st"`
 	Created string  `json:"ct"`
 	Recipe  *string `json:"r,omitempty"`
+	ExtID   *string `json:"ext_id,omitempty"`
 	DoneAt  *string `json:"da,omitempty"`
 }
 
@@ -46,8 +47,8 @@ func InsertRecord(db *sql.DB, r *RecordFull) error {
 	defer tx.Rollback()
 
 	_, err = tx.Exec(
-		`INSERT INTO record (id, tl, dt, st, r) VALUES (?, ?, ?, ?, ?)`,
-		r.ID, r.Title, r.Detail, r.Status, r.Recipe,
+		`INSERT INTO record (id, tl, dt, st, r, ext_id) VALUES (?, ?, ?, ?, ?, ?)`,
+		r.ID, r.Title, r.Detail, r.Status, r.Recipe, r.ExtID,
 	)
 	if err != nil {
 		return fmt.Errorf("insert record: %w", err)
@@ -69,6 +70,79 @@ func InsertRecord(db *sql.DB, r *RecordFull) error {
 	}
 
 	return tx.Commit()
+}
+
+// UpsertRecord inserts or updates a record by (recipe, ext_id).
+// If a record with matching recipe+ext_id exists, updates title/detail/status.
+// Returns the record ID and whether it was created (true) or updated (false).
+func UpsertRecord(db *sql.DB, r *RecordFull) ([]byte, bool, error) {
+	if r.Recipe == nil || r.ExtID == nil {
+		return nil, false, fmt.Errorf("recipe and ext_id required for upsert")
+	}
+
+	tx, err := db.Begin()
+	if err != nil {
+		return nil, false, err
+	}
+	defer tx.Rollback()
+
+	// Check for existing record
+	var existingID []byte
+	err = tx.QueryRow(`SELECT id FROM record WHERE r=? AND ext_id=?`, r.Recipe, r.ExtID).Scan(&existingID)
+
+	if err == sql.ErrNoRows {
+		// Insert new record
+		_, err = tx.Exec(
+			`INSERT INTO record (id, tl, dt, st, r, ext_id) VALUES (?, ?, ?, ?, ?, ?)`,
+			r.ID, r.Title, r.Detail, r.Status, r.Recipe, r.ExtID,
+		)
+		if err != nil {
+			return nil, false, fmt.Errorf("insert record: %w", err)
+		}
+
+		if err := insertTagsExclusive(tx, r.ID, r.Tags); err != nil {
+			return nil, false, err
+		}
+
+		for _, v := range r.Values {
+			if _, err := tx.Exec(`INSERT INTO record_values (id, k, v) VALUES (?, ?, ?)`, r.ID, v.Key, v.Value); err != nil {
+				return nil, false, fmt.Errorf("insert value %s: %w", v.Key, err)
+			}
+		}
+
+		if _, err := tx.Exec(`INSERT INTO record_log (id, sst) VALUES (?, ?)`, r.ID, r.Status); err != nil {
+			return nil, false, fmt.Errorf("insert log: %w", err)
+		}
+
+		return r.ID, true, tx.Commit()
+	} else if err != nil {
+		return nil, false, fmt.Errorf("lookup existing: %w", err)
+	}
+
+	// Update existing record
+	_, err = tx.Exec(`UPDATE record SET tl=?, dt=?, st=? WHERE id=?`, r.Title, r.Detail, r.Status, existingID)
+	if err != nil {
+		return nil, false, fmt.Errorf("update record: %w", err)
+	}
+
+	// Update values: delete + re-insert
+	if len(r.Values) > 0 {
+		if _, err := tx.Exec(`DELETE FROM record_values WHERE id=?`, existingID); err != nil {
+			return nil, false, fmt.Errorf("clear values: %w", err)
+		}
+		for _, v := range r.Values {
+			if _, err := tx.Exec(`INSERT INTO record_values (id, k, v) VALUES (?, ?, ?)`, existingID, v.Key, v.Value); err != nil {
+				return nil, false, fmt.Errorf("insert value %s: %w", v.Key, err)
+			}
+		}
+	}
+
+	// Log status change
+	if _, err := tx.Exec(`INSERT INTO record_log (id, sst) VALUES (?, ?)`, existingID, r.Status); err != nil {
+		return nil, false, fmt.Errorf("insert log: %w", err)
+	}
+
+	return existingID, false, tx.Commit()
 }
 
 // BuildScopePath walks scope.parent_id chain to build materialized path.
@@ -217,8 +291,8 @@ func UpdateRecordStatus(db *sql.DB, id []byte, status int, info string) error {
 func GetRecord(db *sql.DB, id []byte) (*RecordFull, error) {
 	r := &RecordFull{}
 	err := db.QueryRow(
-		`SELECT id, tl, dt, st, ct, r, (SELECT MAX(at) FROM record_log rl WHERE rl.id=record.id AND rl.sst=3) FROM record WHERE id=?`, id,
-	).Scan(&r.ID, &r.Title, &r.Detail, &r.Status, &r.Created, &r.Recipe, &r.DoneAt)
+		`SELECT id, tl, dt, st, ct, r, ext_id, (SELECT MAX(at) FROM record_log rl WHERE rl.id=record.id AND rl.sst=3) FROM record WHERE id=?`, id,
+	).Scan(&r.ID, &r.Title, &r.Detail, &r.Status, &r.Created, &r.Recipe, &r.ExtID, &r.DoneAt)
 	if err != nil {
 		return nil, err
 	}
@@ -229,6 +303,7 @@ type RecordFilter struct {
 	Scope  *string
 	Status *int
 	Tag    *string
+	Recipe *string
 	From   *string
 	To     *string
 	Limit  int
@@ -236,7 +311,7 @@ type RecordFilter struct {
 }
 
 func ListRecords(db *sql.DB, f RecordFilter) ([]RecordFull, error) {
-	query := `SELECT DISTINCT r.id, r.tl, r.dt, r.st, r.ct, r.r, (SELECT MAX(at) FROM record_log rl WHERE rl.id=r.id AND rl.sst=3) FROM record r`
+	query := `SELECT DISTINCT r.id, r.tl, r.dt, r.st, r.ct, r.r, r.ext_id, (SELECT MAX(at) FROM record_log rl WHERE rl.id=r.id AND rl.sst=3) FROM record r`
 	var args []any
 	var where []string
 	var joins []string
@@ -254,6 +329,10 @@ func ListRecords(db *sql.DB, f RecordFilter) ([]RecordFull, error) {
 			where = append(where, "rt.scope_path LIKE ?")
 		}
 		args = append(args, *f.Scope+"%")
+	}
+	if f.Recipe != nil {
+		where = append(where, "r.r = ?")
+		args = append(args, *f.Recipe)
 	}
 	if f.Status != nil {
 		where = append(where, "r.st = ?")
@@ -295,7 +374,7 @@ func ListRecords(db *sql.DB, f RecordFilter) ([]RecordFull, error) {
 	var records []RecordFull
 	for rows.Next() {
 		var r RecordFull
-		if err := rows.Scan(&r.ID, &r.Title, &r.Detail, &r.Status, &r.Created, &r.Recipe, &r.DoneAt); err != nil {
+		if err := rows.Scan(&r.ID, &r.Title, &r.Detail, &r.Status, &r.Created, &r.Recipe, &r.ExtID, &r.DoneAt); err != nil {
 			return nil, err
 		}
 		records = append(records, r)

@@ -19,6 +19,7 @@ type createRecordRequest struct {
 	Detail *string          `json:"dt,omitempty"`
 	Status *int             `json:"st,omitempty"`
 	Recipe *string          `json:"r,omitempty"`
+	ExtID  *string          `json:"ext_id,omitempty"`
 	Tags   []string         `json:"tags"`
 	Values []db.RecordValue `json:"values"`
 }
@@ -59,6 +60,7 @@ func (s *Server) createRecord(w http.ResponseWriter, r *http.Request) {
 			Detail: req.Detail,
 			Status: status,
 			Recipe: req.Recipe,
+			ExtID:  req.ExtID,
 		},
 		Tags:   req.Tags,
 		Values: req.Values,
@@ -114,6 +116,9 @@ func (s *Server) listRecords(w http.ResponseWriter, r *http.Request) {
 	}
 	if v := q.Get("tag"); v != "" {
 		f.Tag = &v
+	}
+	if v := q.Get("r"); v != "" {
+		f.Recipe = &v
 	}
 	if v := q.Get("from"); v != "" {
 		f.From = &v
@@ -218,6 +223,77 @@ func (s *Server) deleteRecord(w http.ResponseWriter, r *http.Request) {
 	})
 
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) upsertRecord(w http.ResponseWriter, r *http.Request) {
+	var req createRecordRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+
+	if req.Title == "" {
+		http.Error(w, "tl required", http.StatusBadRequest)
+		return
+	}
+	if req.Recipe == nil || req.ExtID == nil {
+		http.Error(w, "r and ext_id required for upsert", http.StatusBadRequest)
+		return
+	}
+
+	status := 1
+	if req.Status != nil {
+		status = *req.Status
+	} else if req.Recipe != nil {
+		if recipe, err := db.GetRecipe(s.mainDB, *req.Recipe); err == nil {
+			status = recipe.DefaultStatus
+		}
+	}
+
+	id, err := uuid.NewV7()
+	if err != nil {
+		http.Error(w, "uuid generation failed", http.StatusInternalServerError)
+		return
+	}
+	idBytes, _ := id.MarshalBinary()
+
+	rec := &db.RecordFull{
+		Record: db.Record{
+			ID:     idBytes,
+			Title:  req.Title,
+			Detail: req.Detail,
+			Status: status,
+			Recipe: req.Recipe,
+			ExtID:  req.ExtID,
+		},
+		Tags:   req.Tags,
+		Values: req.Values,
+	}
+
+	resultID, created, err := db.UpsertRecord(s.mainDB, rec)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+
+	evType := "record:updated"
+	httpStatus := http.StatusOK
+	if created {
+		evType = "record:created"
+		httpStatus = http.StatusCreated
+	}
+
+	s.hub.Broadcast(ws.Event{
+		Type: evType,
+		ID:   fmt.Sprintf("%x", resultID),
+	})
+
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(httpStatus)
+	json.NewEncoder(w).Encode(map[string]any{
+		"id":      fmt.Sprintf("%x", resultID),
+		"created": created,
+	})
 }
 
 func parseID(s string) ([]byte, error) {

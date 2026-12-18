@@ -48,6 +48,7 @@ func (s *Server) Router() *chi.Mux {
 		r.Get("/logs/bot", s.streamBotLog)
 
 		r.Post("/records", s.createRecord)
+		r.Put("/records/upsert", s.upsertRecord)
 		r.Get("/records", s.listRecords)
 		r.Get("/records/{id}", s.getRecord)
 		r.Patch("/records/{id}", s.updateRecord)

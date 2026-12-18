@@ -435,7 +435,7 @@ function showRecordDetail(r) {
     overlay.innerHTML = `
         <div class="record-detail-box">
             <div class="record-detail-meta" style="margin-bottom:var(--s-5)">
-                <span style="color:var(--ink-3);font-size:var(--fs-0)" title="${esc(r.ct)}">${relativeDate(r.ct)}</span>
+                <span class="num" style="color:var(--ink-3);font-size:var(--fs-0)" title="${esc(r.ct)}">#${b64ToHex(r.id).slice(-8)} ${relativeDate(r.ct)}</span>
                 ${r.r ? `<span class="badge" style="background:var(--mod-act-lt);color:var(--mod-act-dk)">/${esc(r.r)}</span>` : ''}
             </div>
             <div class="form-group">

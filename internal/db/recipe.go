@@ -22,6 +22,7 @@ type RecipeFull struct {
 	Description      string        `json:"d"`
 	Example          string        `json:"ex,omitempty"`
 	DefaultStatus    int           `json:"default_st"`
+	Type             *string       `json:"type,omitempty"`
 	PrimaryScopeID   *int          `json:"ps,omitempty"`
 	PrimaryScopeName *string       `json:"ps_name,omitempty"`
 	Values           []RecipeValue `json:"values"`
@@ -30,7 +31,7 @@ type RecipeFull struct {
 
 func GetRecipe(db *sql.DB, usecase string) (*RecipeFull, error) {
 	r := &RecipeFull{}
-	err := db.QueryRow(`SELECT r.u, r.d, r.ex, r.default_st, r.ps, s.name FROM recipe r LEFT JOIN scope s ON s.id=r.ps WHERE r.u=?`, usecase).Scan(&r.Usecase, &r.Description, &r.Example, &r.DefaultStatus, &r.PrimaryScopeID, &r.PrimaryScopeName)
+	err := db.QueryRow(`SELECT r.u, r.d, r.ex, r.default_st, r.type, r.ps, s.name FROM recipe r LEFT JOIN scope s ON s.id=r.ps WHERE r.u=?`, usecase).Scan(&r.Usecase, &r.Description, &r.Example, &r.DefaultStatus, &r.Type, &r.PrimaryScopeID, &r.PrimaryScopeName)
 	if err != nil {
 		return nil, err
 	}
@@ -38,7 +39,7 @@ func GetRecipe(db *sql.DB, usecase string) (*RecipeFull, error) {
 }
 
 func ListRecipesFull(db *sql.DB) ([]RecipeFull, error) {
-	rows, err := db.Query(`SELECT r.u, r.d, r.ex, r.default_st, r.ps, s.name FROM recipe r LEFT JOIN scope s ON s.id=r.ps ORDER BY r.u`)
+	rows, err := db.Query(`SELECT r.u, r.d, r.ex, r.default_st, r.type, r.ps, s.name FROM recipe r LEFT JOIN scope s ON s.id=r.ps ORDER BY r.u`)
 	if err != nil {
 		return nil, err
 	}
@@ -47,7 +48,7 @@ func ListRecipesFull(db *sql.DB) ([]RecipeFull, error) {
 	var recipes []RecipeFull
 	for rows.Next() {
 		var r RecipeFull
-		if err := rows.Scan(&r.Usecase, &r.Description, &r.Example, &r.DefaultStatus, &r.PrimaryScopeID, &r.PrimaryScopeName); err != nil {
+		if err := rows.Scan(&r.Usecase, &r.Description, &r.Example, &r.DefaultStatus, &r.Type, &r.PrimaryScopeID, &r.PrimaryScopeName); err != nil {
 			return nil, err
 		}
 		recipes = append(recipes, r)
@@ -110,7 +111,7 @@ func InsertRecipe(db *sql.DB, r *RecipeFull) error {
 	}
 	defer tx.Rollback()
 
-	if _, err := tx.Exec(`INSERT INTO recipe (u, d, ex, default_st, ps) VALUES (?, ?, ?, ?, ?)`, r.Usecase, r.Description, r.Example, r.DefaultStatus, r.PrimaryScopeID); err != nil {
+	if _, err := tx.Exec(`INSERT INTO recipe (u, d, ex, default_st, type, ps) VALUES (?, ?, ?, ?, ?, ?)`, r.Usecase, r.Description, r.Example, r.DefaultStatus, r.Type, r.PrimaryScopeID); err != nil {
 		return fmt.Errorf("insert recipe: %w", err)
 	}
 
@@ -143,7 +144,7 @@ func UpdateRecipe(db *sql.DB, r *RecipeFull) error {
 	}
 	defer tx.Rollback()
 
-	res, err := tx.Exec(`UPDATE recipe SET d=?, ex=?, default_st=?, ps=? WHERE u=?`, r.Description, r.Example, r.DefaultStatus, r.PrimaryScopeID, r.Usecase)
+	res, err := tx.Exec(`UPDATE recipe SET d=?, ex=?, default_st=?, type=?, ps=? WHERE u=?`, r.Description, r.Example, r.DefaultStatus, r.Type, r.PrimaryScopeID, r.Usecase)
 	if err != nil {
 		return fmt.Errorf("update recipe: %w", err)
 	}
